@@ -2936,3 +2936,104 @@ Confirmed with the user (2026-10-16), in priority order:
 - Carry-overs: Claude -- Keck mu recheck (now on omega_E chains; memory keck-mu-check-pending), Claret LD priors, MCMC
   convergence, MDM seeing, cancel resume jobs whose originals succeed; user -- commit sessions 30 and 31. Don't edit
   search.py / event.py / lc_models.py / zoom_utils.py while the queue above runs.
+
+## 2026-11-02 — session 32
+
+### Built
+- **Wider anomaly panel in `search.plot_fit()`** (user asked: "is the model only bad in the zoomed part, or around it
+  too?"; grilled; ponytail full; Claude wrote it): the gain-defined core window is shaded grey in all three rows and
+  cushioned by `pad` core widths each side (first 1.0, raised to **3.0** on the user's request after seeing the plots:
+  7x the core). An explicit `anomaly=(lo, hi)` (drop_one_with_all.py --xlim) stays exact, no cushion or shading.
+  Reaches fit_lc.png, fit_lc_noplanet.png, `inject.py --plot`, drop_one_with_all.py.
+- **Plotting decoupled from the fits** (user: "plotting code should never affect the data reduction"):
+  `event.event_span()` = the unpadded span of >= 5 sigma excess points (data logic); `zoom_utils.find_zoom_window()`
+  = that span padded (plots only); the K > K_MAX tE ceiling calls `event_span` and pads by half its width in search.py
+  itself -- the same window as before. Session 31's padding_fraction 0.2 -> 0.5 edit had silently moved the ceiling.
+- Checks (debug srun, `slurm/output/s32_check.log`): new find_zoom_window == HEAD's on every instrument of every
+  config at padding 0.5 and 0.3, ceiling windows identical (211.85 d O-03-BLG235, 83.90 d O-05-BLG169, 2.01 d
+  noOGLE); `check_search.py` all ok (its pebble-killed-worker FileNotFoundError tracebacks are expected noise).
+- Diagnose reruns (omega_E, 8 CPUs, ~3 min): 5331054/55 (pad 1), 5331330/31 (pad 3) on O-05-BLG169 and O-03-BLG235.
+  The other five runs' fit_lc*.png still have the old narrow panel.
+
+### Learned & open questions
+- **Session 31's recompute read** (all 9 jobs completed; every MCMC NOT CONVERGED): O-03-BLG235 2L1S chi2 1099.8
+  (pre31 1107.3), Delta BIC 410, s 1.119, q 4.2e-3, omega_E pi_E 0.85 +0.32/-0.35 (fineq 0.58). O-05-BLG169 410.9
+  (pre31 422.6 -- first T_STAR grids, but K at FSPL also moved with the frame, so not like for like), Delta BIC 145,
+  s 1.04, q 6.8e-5, **omega_E pi_E 0.64 +1.07/-0.51 -- matches session 31's reweight (~0.57)** (fineq 0.17);
+  rho 0.0021, still ~2x Bennett's (Keck recheck pending). **noAuckland jumped to s 1.003 / q 3.1e-6** (chi2 337.9);
+  **noMDM: Delta BIC -3.4, no detection without MDM**; noFTN 392.2, q 6.9e-5.
+- **What the cushion shows**: on O-05-BLG169 the largest 2L1S - FSPL difference in the panel (~0.1 mag, ~3491.84)
+  is *before* MDM starts, constrained by one OGLE point -- the core is defined by where data gain chi2, not where
+  the models differ; after the core, MDM's tail and Auckland fit within errors. On O-03-BLG235 the cushion holds no
+  data (MOA's nightly gap); the caustic entry at ~2835.2 is unobserved and 7 d away, only the peak panel shows it.
+- Job state at session start: O-05-BLG169 injections inj00/inj01 timed out at 48 h twice (originals + resumes) and
+  left no grid_partial.npz; inj02-09 have refined.npz (all pre-31 equatorial code except inj05, ecliptic);
+  sensitivity 5027942 (O-05-BLG169-fineq) TIMEOUT at 12 h; 5027941 done; all 23 O-03-BLG235 lm/mcmc comparison
+  jobs done, tallies not run. Seven `DependencyNeverSatisfied` resume jobs (5026158-60, 62-65): Claude's scancel
+  was blocked by the permission classifier -- **user to cancel**.
+- Mistakes (Claude), both repeats of session 30: put the srun check script in the node-local /tmp scratchpad (the
+  compute node can't see it; fixed by piping it over stdin), and piped the self-check through `tail` (lost its head
+  and exit code; rerun with a full log).
+- graphify not refreshed: one helper moved between modules, one plot option.
+- Running at save: 5331330/31 (pad-3 redraws).
+
+## 2026-12-16 — session 34
+
+(Session 33 was never logged. What it left, uncommitted: `search.peak_window()` -- the peak panels of plot_fit() and
+raw_lc.png zoom on the single-lens peak +- 1 FWHM, raw_lc.png redrawn 2026-11-24 -- and `HANDOFF.md`, the 2026-11-27 report
+for the new package.)
+
+### Built
+- **`scratch/fit_1l2s.py` + `slurm/1l2s.sbatch`** (the 1L2S stretch goal; grilled; ponytail ultra; Claude wrote it): one
+  lens, two static sources, no planet, vs FSPL and the saved 2L1S. Agreed: scratch/, any config; one flux ratio per band;
+  free second radius, shared LD; **no orbital motion**; blind scan for source 2; verdict rule fixed in advance: |Delta BIC|
+  <= 10 at K at FSPL = degenerate, physical plausibility reported apart; validated by injections + O-03-BLG235 as control.
+  Magnification = VBM's BinSourceLightCurve to 2e-6; identical sources = FSPL (asserted every run); 0.85 ms per chi2.
+- **MCMC burn before refinement** (user): `refine()` = 64 walkers x 1000 steps, then `polish()` from the best sample.
+  Pre-burn results kept in `scratch/1l2s/<short>/preburn/`.
+- **`scratch/fit_2l2s.py` + `slurm/2l2s.sbatch`** (user: "a quick 2L2S"): planet + second source. Not blind -- started from
+  both simpler models' best fits, its two limits. Identical sources = 2L1S exactly; ~1 s per chi2. Scored with BIC and the
+  MDM night-1 runs test. No MCMC, no plot yet.
+- 1L2S fit_lc.png: the peak column has its own y scales (user).
+
+### Learned & open questions
+- **O-05-BLG169: 1L2S fits as well as the planet** (pre-burn run 6035479). K at FSPL: chi2 407.2 vs 2L1S 411.1 vs FSPL
+  575.0; Delta BIC (1L2S - 2L1S) **+15.2** -> "2L1S preferred" by the rule, but all of it is the 19.1 penalty for three
+  more parameters (t0, u0, radius of source 2 and three qF vs s, q, alpha). K at 2L1S: 559.3 vs 575.0, Delta BIC +3.4,
+  degenerate. MDM chi2 22.5 vs 25.0. The models differ most on the rise (3491.70-3491.77), where there are no data.
+- **Not a verdict: the search fails its own injections.** Pre-burn 4 of 8 missed (chi2 9-48 above the truth); the real
+  run's refinement stopped at 426 and only the MCMC reached ~407. With the burn, refinement alone reaches 408.7 (with the
+  LD prior), seed 5 now passes, **seeds 3 and 4 still miss** (6 and 28 above); seeds 6, 7, 10-17 running at save.
+  MCMC NOT CONVERGED on O-05-BLG169 (nsteps/tau ~13, acceptance 0.02).
+- **Control passes**: O-03-BLG235 Delta BIC +239 for the 2L1S (K at FSPL), +331 (K at 2L1S); its chains converge.
+- **The blind FSPL misses large-source single lenses**: both synthetic nulls (O-05-BLG169's single lens, t_star 0.081 d)
+  stuck at chi2 ~880 where the truth gives ~580, hence two false positives (Delta BIC 69, 72 for a second source that
+  isn't there). fit_fspl() starts rho at 1e-4 only. **The real events barely move**: 108 starts incl. t_star 0.003-0.08 d
+  gave 571.3 (saved 575.0) on O-05-BLG169 and 1530.3 (1532.0) on O-03-BLG235 (`slurm/output/fspl_rho.log`), so their
+  Delta BICs vs FSPL stand. Other events and the session-27..29 injection tallies may be affected: not checked. Fix on
+  hold (user): it can move K, which invalidates every grid.npz.
+- **Physical plausibility** (pre-burn best fit, unconverged): projected separation ~1.1 R1 but R1 + R2 ~ 1.65 R1 -- the
+  stars would overlap on the sky, outside what two separate static sources describe; any binary this tight orbits in ~1 d
+  or less. Source 2 is ~3% of source 1 in I and fainter in R and clear: redder, as a fainter star should be.
+- **Runs test** (`slurm/output/runs_1l2s.log`, pre-burn fit): MDM z -9.2 FSPL, -2.1 1L2S, -2.1 2L1S; lag-1 +0.88 / +0.35 /
+  +0.42; OGLE, Auckland, FTN consistent with random for both. Doesn't separate them. The 2L1S "wave" is weaker than
+  session 23-24's (night 1: -2.0 vs -3.5..-4.5), on the current best fit.
+- 2L2S needs chi2 ~48 below the 2L1S (6 parameters) and ~29 below the 1L2S (3) to win by Delta BIC 10. One scan +
+  descent from the 2L1S in the smoke test gave 406.9.
+- Mistakes (Claude): the first injection batch drew signals up to Delta chi2 184,000 (real: ~160), so passes meant little
+  -- now limited to 50-1000; called the source colour suspicious from a one-start test fit, withdrawn after the full fit.
+- graphify not refreshed: two scratch scripts, no architecture change.
+- Running at save: 6041616 (O-05-BLG169), 6041617 (O-03-BLG235), 6041618 (injections 0-7, 10-17), 6041954 (2L2S, afterok
+  on 6041616, up to 36 h). **Don't edit fit_1l2s.py, fit_2l2s.py, ld_test.py, inject.py or the pipeline modules while
+  they run.**
+
+### Next session
+Confirmed with the user (2026-12-16), in priority order:
+1. **Read the reruns**: 1L2S on O-05-BLG169 (6041616) + control (6041617), the 16 injections (6041618), the 2L2S (6041954),
+   against the verdict rule above; repeat the runs test on the new best fits; do the two stars still overlap on the sky?
+2. **Missed injections**: large-source starts for the primary inside `fit_1l2s.py` only (suspected cause, unverified: the
+   1L2S inherits the FSPL's too-small-source basin), once no job is running; judged by the injections and the nulls.
+   `search.py`'s FSPL stays on hold -- this is the evidence for deciding on it.
+3. Anything after that (`inject.py degen`, the HANDOFF.md package) waits for these results (user).
+- **Orbital motion: dropped** (user): the residual wobble's period is ~1 h, far too short for any real source binary
+  (session 24: a K5 dwarf's minimum, Roche-filling, period is ~6.4 h). The 1L2S / 2L2S stay static.

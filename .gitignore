@@ -13,6 +13,8 @@ results/
 # scratch search/probe output: injection runs (inputs + truth.npz stay tracked), sensitivity maps, stall_probe logs
 scratch/injections/*/inj*/out_*/
 scratch/sensitivity/*.npz
+scratch/1l2s/**/*.npz
+scratch/2l2s/**/*.npz
 scratch/stall_probe/*.log
 scratch/stall_probe/*.out
 scratch/stall_probe/*.err

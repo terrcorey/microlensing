@@ -7,6 +7,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
+from event import event_span
+
 
 def save_fig(fig, path, **kwargs):
     """fig.savefig() with a "generated <date time>" stamp in the bottom-right corner -- every plot in
@@ -17,14 +19,8 @@ def save_fig(fig, path, **kwargs):
 
 
 def find_zoom_window(time, brightness, error, sigma_threshold=5.0, padding_fraction=0.5):
-    """Window around points whose excess over baseline is >= sigma_threshold * error (significance, not raw amplitude -- see CHANGELOG)."""
-    baseline = np.median(brightness)
-    excess = brightness - baseline
-    in_event = excess >= sigma_threshold * error
-    event_times = time[in_event]
-    if not event_times.size:  # nothing significant: show everything rather than crash a long job
-        return time.min(), time.max()
-    start, end = event_times.min(), event_times.max()
+    """event.event_span() padded by padding_fraction of its width on each side -- plots only."""
+    start, end = event_span(time, brightness, error, sigma_threshold)
     pad = padding_fraction * (end - start)
     return start - pad, end + pad
 

@@ -44,8 +44,8 @@ from pebble import ProcessPool
 from scipy.ndimage import median_filter, minimum_filter
 from scipy.optimize import least_squares
 
-from event import (Event, chi2, error_scale, flux_residuals, ld_penalty, load_event, profile_flux, rescale,
-                   to_magnification, with_ld, with_t0_par)
+from event import (Event, chi2, error_scale, event_span, flux_residuals, ld_penalty, load_event, profile_flux,
+                   rescale, to_magnification, with_ld, with_t0_par)
 from lc_models import (ZERO_POINT_MAG, binary_magnification_vbm, binary_trajectory, cassan_caustic, cassan_to_standard,
                        caustic_curve, fspl_magnification, lens_position, sun_earth_projection, trajectory)
 from mcmc_fit import nelder_mead, polish, save_corner
@@ -84,7 +84,8 @@ PIE_MAX = 5.0        # |piE| bound for every chi2 (was MCMC-only: a refined |piE
 TE_FACTOR = 2.0
 # max k at FSPL above this = a dominant anomaly broke the blind FSPL (inj05: plain tE 0.92 d vs 57.8 injected,
 # every refinement pinned at the 1.84 d ceiling; k 2.66, inj14 4.43, every other run <= 1.51; session 28):
-# the ceiling is then TE_FACTOR x the reference instrument's find_zoom_window width (~1.4-2.6 tE), not plain's tE
+# the ceiling is then TE_FACTOR x the reference instrument's event_span padded by half its width each side
+# (~1.4-2.6 tE), not plain's tE -- the find_zoom_window it used until session 32, now decoupled from plot defaults
 K_MAX = 2.0
 # Wall-clock limit per grid cell (run_grid): VBBL BinaryMag2 never returns at s ~ 10, A ~ 2e4, RelTol 1e-3
 # (0.67 s at s = 8, 4 s at 9; its contour refinement has no iteration cap, session 25). A cell past it
@@ -735,11 +736,12 @@ def save_mcmc(path: Path, out: Path, tag: str, param="pi_E"):
 def plot_raw(event: Event, plain: FSPL, path: Path):
     """Data only, every instrument inverted onto magnification A via its own fs/fb profiled
     at the parallax-free FSPL (no common zero point exists otherwise: "dia" fluxes, FTN's
-    offset mags). Full baseline + peak zoom from the longest-baseline instrument; log A only
+    offset mags). Full baseline + plain's peak +- 1 FWHM (peak_window()); log A only
     for high-magnification events (on a linear-A event, noisy A ~ 0 baseline points stretch it)."""
     calibrated = [to_magnification(i, A_i) for i, A_i in zip(event.instruments, fspl_A(event, plain))]
     k = max(range(len(event.instruments)), key=lambda k: np.ptp(event.instruments[k].time))
-    zoom = find_zoom_window(event.instruments[k].time, *calibrated[k])
+    zoom = peak_window(event, event.instruments[k], plain, plain.t0, find_zoom_window(event.instruments[k].time,
+                                                                                      *calibrated[k]))
     yscale = "log" if max(np.nanmax(A) for A, _ in calibrated) > 50 else "linear"
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
     for ax, xlim in zip(axes, (None, zoom)):
@@ -761,6 +763,19 @@ def on_grid(event: Event, inst, t, t0_par):
     """One-instrument Event at times t (inst's kind/ld), parallax offsets at t0_par: model curves."""
     dsN, dsE = sun_earth_projection(t, event.coords, t0_par)
     return event._replace(instruments=[inst._replace(time=t, dsN=dsN, dsE=dsE)])
+
+
+def peak_window(event: Event, inst, fspl, t0_par: float, search, width=1.0):
+    """(lo, hi) = the single-lens fit's peak +- width x its FWHM in A - 1 (blending-free), inst's LD;
+    `search` = where to look. Two grid passes: O-05-BLG169's FWHM is ~0.1 d of an ~80 d event (session 33)."""
+    lo, hi = search
+    for _ in range(2):
+        tg = np.linspace(lo, hi, 2000)
+        A = fspl_A(on_grid(event, inst, tg, t0_par), fspl)[0]
+        half = tg[A - 1 >= (A.max() - 1) / 2]
+        lo, hi = half.min() - (tg[1] - tg[0]), half.max() + (tg[1] - tg[0])
+    tp, fwhm = tg[np.argmax(A)], half.max() - half.min()
+    return tp - width * fwhm, tp + width * fwhm
 
 
 def fmt_params(names, p, err=None, sig=3):
@@ -818,7 +833,8 @@ def plot_caustic_inset(ax, event: Event, best: Binary, t0_par: float, tc: float)
     ins.set_title(r"source plane ($\theta_E$)", fontsize=7)
 
 
-def plot_fit(event: Event, fspl, best, t0_par: float, path: Path, text, anomaly=None, planet_removed=False):  # fit vectors (LD appended when free)
+def plot_fit(event: Event, fspl, best, t0_par: float, path: Path, text, anomaly=None, planet_removed=False,
+             pad=3.0):  # fit vectors (LD appended when free)
     """Every instrument in the reference instrument's magnitude system (the longest-baseline "mag"
     instrument -- OGLE's calibrated I for both current events), the convention of published
     microlensing light curves. Other instruments have their own zero points and bands, so they can
@@ -827,12 +843,14 @@ def plot_fit(event: Event, fspl, best, t0_par: float, path: Path, text, anomaly=
     same fluxes with A differing ~4x on O-05-BLG169). Top row: data aligned with the 2L1S fit, both
     models as predicted reference-instrument magnitudes (exact for the reference instrument's own
     points). Residual rows: data aligned with that row's own model minus it, in mag, shared axis --
-    the fair per-model comparison; the FSPL row also draws 2L1S - FSPL per instrument (black: reference). Left: peak; right: the anomaly, centred on the gain-weighted median time of the points
+    the fair per-model comparison; the FSPL row also draws 2L1S - FSPL per instrument (black: reference). Left: the
+    planet-removed 2L1S's peak +- 1 FWHM (peak_window(); its argmax is the caustic, not the peak, on O-03-BLG235); right: the anomaly, centred on the gain-weighted median time of the points
     where 2L1S lowers chi2 by > 10% of the largest gain (not the single best point: on O-05-BLG169 that was
     one OGLE point left of all the MDM data, session 26), half-width 1.5x their median distance from it
-    (median: a few wing points also gain and would stretch a min-max span). The anomaly panel carries the
-    caustic inset; `text` (three lists of lines, from diagnose()) fills a strip below. `anomaly` = (lo, hi)
-    overrides the anomaly window (scratch/drop_one_with_all.py --xlim). `planet_removed`: the middle row
+    (median: a few wing points also gain and would stretch a min-max span). That core is shaded and cushioned
+    by `pad` core widths each side (session 32: is the model only bad in the anomaly, or around it too?). The
+    anomaly panel carries the caustic inset; `text` (three lists of lines, from diagnose()) fills a strip below.
+    `anomaly` = (lo, hi) overrides the anomaly window exactly, no cushion (scratch/drop_one_with_all.py --xlim). `planet_removed`: the middle row
     is instead the papers' convention (Gould et al. 2006, Bennett et al. 2015) -- data aligned by the 2L1S
     minus the 2L1S with the planet removed (same t0, u0, tE, rho, piE, LD and fs/fb: one exact model, one
     curve), session 27."""
@@ -849,7 +867,9 @@ def plot_fit(event: Event, fspl, best, t0_par: float, path: Path, text, anomaly=
     cw = np.cumsum(gain[big][o])
     tc = t[big][o][np.searchsorted(cw, cw[-1] / 2)]
     half = max(1.5 * np.median(np.abs(t[big] - tc)), 0.05)
-    windows = (find_zoom_window(ref.time, ref.flux, ref.flux_err), anomaly or (tc - half, tc + half))  # model-free window
+    cushion = half * (1 + 2 * pad)
+    windows = (peak_window(event, ref, nop, t0_par, find_zoom_window(ref.time, ref.flux, ref.flux_err)),
+               anomaly or (tc - cushion, tc + cushion))
 
     def to_mag(F):  # ref-instrument flux -> its magnitude (mag_to_flux's inverse); F <= 0 -> NaN
         return ZERO_POINT_MAG - 2.5 * np.log10(np.where(F > 0, F, np.nan))
@@ -915,7 +935,11 @@ def plot_fit(event: Event, fspl, best, t0_par: float, path: Path, text, anomaly=
     axes[1, 1].invert_yaxis()
     axes[0, 0].legend(fontsize=8)
     axes[0, 0].set_title(f"{event.short_name}: peak")
-    axes[0, 1].set_title("anomaly (where 2L1S gains most chi2)")
+    axes[0, 1].set_title("anomaly (where 2L1S gains most chi2)" if anomaly else
+                         "anomaly (shaded: where 2L1S gains most chi2)")
+    if not anomaly:
+        for row in range(3):
+            axes[row, 1].axvspan(tc - half, tc + half, color="0.92", lw=0, zorder=0)
     plot_caustic_inset(axes[0, 1], event, as_binary(best), t0_par, tc)
     strip = fig.add_subplot(gs[3, :])
     strip.axis("off")
@@ -1196,7 +1220,8 @@ if __name__ == "__main__":
     assert np.all(np.isfinite(k_fspl)), f"error rescaling k = {k_fspl}"
     if max(k_fspl) > K_MAX:
         ref = base.instruments[reference(base)]
-        lo, hi = find_zoom_window(ref.time, ref.flux, ref.flux_err)
+        lo, hi = event_span(ref.time, ref.flux, ref.flux_err)
+        lo, hi = lo - (hi - lo) / 2, hi + (hi - lo) / 2  # see K_MAX
         base = base._replace(tE_max=TE_FACTOR * (hi - lo))
         print(f"[fspl] max k {max(k_fspl):.2f} > {K_MAX}: tE ceiling {TE_FACTOR} x window {hi - lo:.1f} d"
               f" = {base.tE_max:.1f} d (not {TE_FACTOR} x plain tE)")

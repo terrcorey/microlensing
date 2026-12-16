@@ -120,6 +120,10 @@ srun --partition=debug --mem=8G --time=00:45:00 .venv/bin/python scratch/inject.
                                         # --refine: score refined_<method>.npz -> tally_<grid>_<method>.npz, fit_lc_<method>.png
 srun --partition=debug --mem=8G --time=00:15:00 .venv/bin/python scratch/inject.py montage scratch/injections/<short>
                                         # session 28: one outcome-framed image per grid -> <short>/montage_<grid>.png
+(cd slurm && sbatch 1l2s.sbatch --config input/<short>.toml)   # session 34: 1L2S vs FSPL + the saved 2L1S -> scratch/1l2s/<short>/
+(cd slurm && sbatch --array=0-7 1l2s.sbatch --config input/<short>.toml --inject)   # synthetic 1L2S, seed = array index
+                                        # (--null --inject: no second source); last line of each log: PASS / MISSED
+(cd slurm && sbatch 2l2s.sbatch --config input/<short>.toml)   # planet + second source -> scratch/2l2s/<short>/; after 1l2s (its best.npz)
 (cd slurm && sbatch sensitivity.sbatch ../input/<short>.toml)   # Delta chi2 sensitivity map -> scratch/sensitivity/
 .venv/bin/python scratch/sensitivity.py scratch/sensitivity/<short>.npz   # re-plot only (+ tally outcomes), login-safe
 ```
@@ -165,7 +169,9 @@ old PSPL pipeline (which stays as is until O-05-BLG086 also runs as a config):
   the design matrix); `error_scale()`/`rescale()` derive/apply per-instrument
   k. Nothing loads at import time; spawned Pool workers get the Event via
   `initializer`. `load_instrument()` drops non-finite / zero-error rows, sorts
-  by time and raises on implausible times (a wrong `time_fmt`).
+  by time and raises on implausible times (a wrong `time_fmt`). `event_span()` (session 32): the unpadded
+  span of points >= 5 sigma above the median baseline -- data logic, used by the tE ceiling; plots pad it
+  through `zoom_utils.find_zoom_window()`, so a plot default can never move a fit again.
 - `search.py` (CLI): (i) blind FSPL fit (t0 from the median-smoothed peak,
   u0 x tE grid, no parallax -> `plain`, whose t0 is `t0_par`), then
   `parallax_search()` (session 22, search/diagnose stages only; `--stage=raw`
@@ -246,8 +252,8 @@ old PSPL pipeline (which stays as is until O-05-BLG086 also runs as a config):
   `Event.tE_max` = `TE_FACTOR` (2 since session 26, was 5: a resonant Cassan polish still ran ~5 s/call
   at tE 187 d; every 2L1S so far has tE / FSPL tE <= 1.4) x the parallax-free FSPL tE -- or, when max k at
   FSPL > `K_MAX` = 2 (session 28: a dominant anomaly broke the blind FSPL -- injection inj05, plain tE 0.92 d vs
-  57.8, every refinement pinned at the 1.84 d ceiling), x the reference instrument's `find_zoom_window` width
-  (`reference()`: the longest-baseline "mag" instrument, shared with `plot_fit()`) (set in `__main__` after
+  57.8, every refinement pinned at the 1.84 d ceiling), x the reference instrument's `event_span` padded by half
+  its width each side (= the 0.5-padded `find_zoom_window` it used until session 32) (`reference()`: the longest-baseline "mag" instrument, shared with `plot_fit()`) (set in `__main__` after
   k_fspl; default inf) -- VBBL 3.7 hung forever on NaN/inf input and segfaulted at rho ~ 1e-15
   (the VBM wrappers in lc_models still return NaN on non-finite input);
   `multiprocessing.Pool` respawned segfaulted workers and lost their tasks
@@ -292,8 +298,10 @@ old PSPL pipeline (which stays as is until O-05-BLG086 also runs as a config):
   published convention (Gould et al. 2006 / Bennett et al. 2015) instead: that row is the 2L1S-aligned
   data minus the 2L1S with the planet removed (its t0, u0, tE, rho, piE, LD and fs/fb through `fspl_A`,
   lens at the COM), one curve = the planet's signal; the top row adds it dotted.
-  Left: peak; right: the anomaly (centred on the gain-weighted median time of the points where
-  2L1S gains > 10% of the largest gain; `anomaly=(lo, hi)` overrides it) with a
+  Left: the planet-removed model's peak +- 1 FWHM (`peak_window()`, also plot_raw's zoom; session 33); right: the anomaly (centred on the gain-weighted median time of the points where
+  2L1S gains > 10% of the largest gain; that core shaded grey and cushioned by `pad` = 3 core widths each
+  side, session 32, to judge the models around the anomaly too; `anomaly=(lo, hi)` overrides it exactly,
+  no cushion or shading) with a
   square caustic inset (caustics, parallax-curved trajectory + arrow, source
   disk at size rho, lenses if in view); a text strip below with the best
   2L1S (+/-, "MCMC NOT CONVERGED" flag), FSPL, chi2 of both, best 6 modes.
@@ -375,7 +383,15 @@ vs an FSPL + parallax refit (`inject.dchi2()`), median over alpha with contours 
 cells below SKIP = 10 (un-refit upper bounds) one floor colour; one panel per tally_<grid>.npz with every injection
 marked by outcome (session 28); `slurm/sensitivity.sbatch` (~12 min on 24 CPUs for O-03-BLG235, est. 1.5-3 h for
 O-05-BLG169); a `.npz` argument re-plots only; x axis log10 s with s-valued ticks, session 30),
-`rotate_ecliptic.py` (session 31, run once: rotated every results/*/refined*.npz, fspl.npz and chain equatorial ->
+`fit_1l2s.py` (session 34: one lens, two *static* sources, no planet, as the alternative to the 2L1S. Magnification
+(A1 + qF A2) / (1 + qF), so event.py's fs/fb profiling applies; shared tE, piE, LD; own t0, t_eff, t_star per source (days);
+one log10 qF per *band*, qF <= 1. Fit vector = MCMC coordinates, flat priors. Blind: search.py's FSPL + K, then source 2
+scanned over every observed epoch x 14 widths x qF, best 2 per width x 4 u0-sign combinations refined by `refine()` = 1000-step
+emcee burn + `polish()`, 20000-step MCMC on modes within 10. Scores FSPL / 1L2S / 2L1S at K at FSPL (headline) and K at 2L1S;
+|Delta BIC| <= 10 = degenerate, physical plausibility reported apart. `--inject SEED [--null]`: synthetic event, PASS =
+reaches the truth's chi2; noise-free Delta chi2 50-1000. `best.npz` = every model's vector), `fit_2l2s.py` (session 34:
+fit_1l2s's vector + (log s, log q, alpha), both sources through one lens; *not* blind -- started from the saved 2L1S modes +
+a source-2 scan and from the best 1L2S + a planet scan; ~1 s per chi2), `rotate_ecliptic.py` (session 31, run once: rotated every results/*/refined*.npz, fspl.npz and chain equatorial ->
 ecliptic -- exact, piE and ds rotate together -- and moved the old MCMC/diagnose outputs into pi_E/; stamps
 frame="ecliptic"; archived subdirs and scratch/injections stay equatorial), `notch_check.py` (session 30: sensitivity cells at log s 0, +-0.001..0.05 x log q -4.5/-4 on O-05-BLG169 -- the
 map's s = 1 dip is smooth, ~resonant-window wide; log in scratch/sensitivity/notch_s30.log), `scratchpad.ipynb` (interactive exploration:
@@ -383,7 +399,7 @@ caustic explorer, finite-source sample-point plots, session 27's 2L1S explorer -
 2L1S + parallax + LD + fs/fb parameter, data overlay from a config, peak zoom, residuals, chi2; `ipywidgets` is
 in .venv but not requirements.txt -- not a pipeline step).
 SLURM job scripts live in `slurm/` (session 16), not `scratch/`: one
-`.sbatch` per job (`pspl_086`, `pspl_235`, `2l1s_fit`, `cassan`,
+`.sbatch` per job (`1l2s`, `2l2s` (submitted by hand, session 34), `pspl_086`, `pspl_235`, `2l1s_fit`, `cassan`,
 `cross_checks` and `compare` (both also `afterok` on `cassan`, whose chain
 they read), and
 `2l1s_mcmc [chi2|huber]` -- one file for all three likelihoods), and
@@ -904,9 +920,10 @@ measuring on already-rescaled errors gives k~1.
   cross_check_mulensmodel_fs.py, derive_binary_quintic.py, fit_2l1s_moa19008.py, cassan_caustic.py,
   compare_pspl_2l1s.py, check_search.py, ld_test.py, probe_fs_grid.py, mdm_systematics.py, keck_mu_check.py,
   drop_one_with_all.py, stall_probe.py, vbbl_point_probe.py, vbm_check.py, inject.py, sensitivity.py, notch_check.py,
-  rotate_ecliptic.py,
+  rotate_ecliptic.py, fit_1l2s.py, fit_2l2s.py,
   scratchpad.ipynb;
-  2L1S outputs under `scratch/2l1s/<method>/`, injections under `scratch/injections/`, maps under `scratch/sensitivity/`). If a script
+  2L1S outputs under `scratch/2l1s/<method>/`, injections under `scratch/injections/`, maps under `scratch/sensitivity/`,
+  binary-source fits under `scratch/1l2s/<short>/` and `scratch/2l2s/<short>/`). If a script
   isn't part of the documented pipeline, both it and its plots go in
   scratch/, never in results/ -- when a script graduates into
   the pipeline, move both its code and its output path out at the same
@@ -982,7 +999,7 @@ measuring on already-rescaled errors gives k~1.
   `dataset_names.txt` -- always add new mappings there rather than
   inventing filename abbreviations inline.
 - **`zoom_utils.find_zoom_window`** auto-detects the time window around a
-  light curve's peak (by thresholding excess above the median baseline) so
+  light curve's peak (`event.event_span()`, thresholding excess above the median baseline, padded) so
   plots can zoom in without a hardcoded per-dataset window. Fits always run
   on the full dataset; only the plotted view is zoomed.
 - Raw data under `data/` (and `data/processed/`) is never edited by hand --

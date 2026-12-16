@@ -137,6 +137,14 @@ def chi2(event: Event, A: list[np.ndarray]) -> float:
     return float(np.sum(flux_residuals(event, A) ** 2))
 
 
+def event_span(time, brightness, error, sigma=5.0):
+    """(start, end) of the points whose excess over the median baseline is >= sigma * error (significance,
+    not raw amplitude -- see CHANGELOG); the whole span if none. Data logic: the tE ceiling (search.py) uses
+    it directly, zoom_utils.find_zoom_window() pads it for plots (session 32: a plot default moved fits)."""
+    t = time[brightness - np.median(brightness) >= sigma * error]
+    return (t.min(), t.max()) if t.size else (time.min(), time.max())
+
+
 def with_t0_par(event: Event, t0_par: float) -> Event:
     """Event with each instrument's parallax offsets precomputed at t0_par -- one astropy
     ephemeris query per instrument, never per chi2 call."""
