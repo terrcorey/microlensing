@@ -1,6 +1,7 @@
 """2L2S (planet + static second source) vs 2L1S and 1L2S on one event (session 34). Needs fit_1l2s.py's best.npz.
 
     cd slurm && sbatch 2l2s.sbatch --config input/O-05-BLG169-fineq.toml    # -> scratch/2l2s/<short>/
+    python3 scratch/fit_2l2s.py --config input/<short>.toml --replot         # fit_lc.png only (debug srun, ~minutes)
 
 Fit vector: (log10 s, log10 q, alpha) + fit_1l2s.py's whole vector; both sources cross the same lens. Not a blind
 search: both simpler models are its limits (qF -> 0: 2L1S, q -> 0: 1L2S), so it starts from each saved 2L1S mode + a
@@ -18,13 +19,15 @@ from scipy.optimize import least_squares
 import fit_1l2s as two_src
 import search
 from event import chi2, error_scale, flux_residuals, ld_penalty, load_event, rescale, with_ld, with_t0_par
-from fit_1l2s import LOG_QF, N_W, W_MIN, bands, chi2_1l2s, names, per_instrument, split
+from fit_1l2s import bands, chi2_1l2s, names, per_instrument, split
 from ld_test import wave
 from lc_models import binary_magnification_vbm, binary_trajectory
 from mcmc_fit import nelder_mead, polish
 from search import NB, RHO_MIN, TE_FACTOR, as_binary, axis, bic, binary_A, chi2_binary, fspl_A, in_range, param_dir, pool
 
 LENS = ("log_s", "log_q", "alpha")
+W_MIN, N_W = 0.005, 14  # scan_source() widths (d); parked (session 35): rebuild on fit_1l2s's grid once that is validated
+LOG_QF = np.arange(-4, 0.1, 0.5)
 N_POLISH = 8
 
 
@@ -93,10 +96,25 @@ def finish(task):
     return k, *polish(lambda v: objective(v, search.CTX[k]), x, steps)
 
 
+def plot_fit(ev):
+    """fit_lc.png: every model on fit_1l2s.plot()'s footing (K at FSPL), data aligned by the 2L2S, caustics in the inset."""
+    b, b2 = (np.load(Path(d) / ev.short_name / "best.npz") for d in ("scratch/1l2s", "scratch/2l2s"))
+    e = rescale(with_t0_par(ev, float(b2["t0_par"])), b2["k"])
+    models = {"FSPL": (b["fspl"], fspl_A), "1L2S": (b["theta"], two_src.model_A), "2L1S": (b["two"], binary_A),
+              "2L2S": (b2["theta"], model_A)}
+    two_src.plot(e, models, float(b2["t0_par"]), Path("scratch/2l2s") / ev.short_name / "fit_lc.png", main="2L2S",
+                 inset=lambda ax, e, th, t0: two_src.plot_source_plane(ax, e, th[3:], t0, lens=th[:3]))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ev = load_event(ap.parse_args().config)
+    ap.add_argument("--replot", action="store_true", help="redraw fit_lc.png from best.npz, no fitting")
+    a = ap.parse_args()
+    ev = load_event(a.config)
+    if a.replot:
+        plot_fit(ev)
+        sys.exit()
     out = Path("scratch/2l2s") / ev.short_name
     out.mkdir(parents=True, exist_ok=True)
     b = np.load(Path("scratch/1l2s") / ev.short_name / "best.npz")
@@ -145,3 +163,4 @@ if __name__ == "__main__":
                          + (" | MDM night 1 runs z {:+.2f}, lag-1 {:+.2f}".format(*wave(night)) if night.size else ""))
     (out / "summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
+    plot_fit(ev)

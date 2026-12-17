@@ -3037,3 +3037,68 @@ Confirmed with the user (2026-12-16), in priority order:
 3. Anything after that (`inject.py degen`, the HANDOFF.md package) waits for these results (user).
 - **Orbital motion: dropped** (user): the residual wobble's period is ~1 h, far too short for any real source binary
   (session 24: a K5 dwarf's minimum, Roche-filling, period is ~6.4 h). The 1L2S / 2L2S stay static.
+
+## 2026-12-17 — session 35
+
+### Built
+- **1L2S plots** (user): a square source-plane inset in `fit_1l2s.plot()` (`plot_source_plane()`: both disks at true size,
+  parallel tracks, lens; `search.square_inset()` extracted from `plot_caustic_inset()`, shared); `plot()` generalised (any
+  models dict, `main` = the model the data are aligned by, an `inset` callable); `--replot` for fit_1l2s.py and
+  fit_2l2s.py; the first 2L2S fit_lc.png (caustics in the inset). `--no-overlap` 1L2S run (disks apart on the sky).
+- **Search redesign, bottom-up** (user: "if your current results are garbage, refining garbage has no meaning"; grilled in
+  rounds, Q1-Q20; ponytail; Claude wrote it, user reviews per layer). Agreed: (1) a single-lens layer with its own
+  injection gate, (2) a 1L2S grid of starts, (3) stratified injections; 2L2S parked; old 1L2S outputs in `<short>/pre35/`.
+- **Layer 1, `scratch/single_lens.py` + `slurm/single_lens.sbatch`**: starts on a (t_eff, t_star) grid in days, all four
+  of (t0, t_eff, tE, t_star) free from each, no parallax; the best solution per finite-source regime (u0 < rho, < 10 rho,
+  point-like) within 10 each through the unchanged `search.parallax_search()`; final `polish()`. Gate: 14 injections.
+  **Accepted** (user). search.py still uses fit_fspl.
+- **Layer 2, fit_1l2s.py's search rebuilt**: `event.profile_flux` / `flux_residuals` take one magnification row per source
+  (backward-compatible; each source its own fs, all > 0); grid of starts (source 2 at every epoch x 8 t_eff_2 x 7 t_star_2,
+  source 1 from the single-lens regime starts and, after the first gate run, also t_star 0.01-0.3 d) -> stage A (500-eval
+  Nelder-Mead, all 7 free, fluxes profiled, no qF) -> stage B (distinct within 30 polished) -> refine x 4 signs x 2 piE
+  starts in the fit vector. Injection PASS = within 1 of the truth's refit. fit_2l2s.py keeps its own scan constants.
+
+### Learned & open questions
+- **Session-34 reruns** (pre35/): 1L2S 408.17 vs 2L1S 411.05 vs FSPL 575.0 at K at FSPL, Delta BIC +16.2 (2L1S
+  preferred, all of it the parameter penalty); K at 2L1S -1.4 (degenerate). 2L2S 403.51, BIC 30.7 worse than the 2L1S; its
+  tiny second source (t*_2 0.0016 d, 1.6% of I) flattens MDM night 1 (runs z +0.15) -- fitting noise, and ~10x the
+  primary's surface brightness in I yet redder. Control (O-03-BLG235): Delta BIC +239, chains converge.
+- **The old 1L2S search failed exactly where it mattered**: 6 of 16 injections missed, every miss with source 2 over the
+  lens (|t_eff_2| <~ t*_2), every pass with it farther; the real best 1L2S is in that regime (t_eff_2 -0.016, t*_2 0.040 d).
+  Causes: search.fit_fspl starts rho at 1e-4 (both nulls stuck at ~880 vs ~580), source 1 frozen at that biased FSPL in
+  the scan, point-source templates never over the lens, a local refinement asked to move tE / t* by 7-9x.
+- **Overlapping disks are allowed** (user: they could be eclipsing; Claude had called it impossible): the real objection is
+  that touching/overlapping stars orbit in hours (~45 R1/d for a ~2 R1 orbit vs the lens's ~17 R1/d), so a static model
+  can't describe them, and a front star would hide the back one's light (the model adds both full disks). `--no-overlap`
+  costs 0.63 (408.80; Delta BIC +16.9 / +0.9): the fit sits on the bound (touching), source 2 0.88 R1 at 3.7% of I.
+- **Layer 1 lessons** (3 failed gate runs before the 4th): holding t_eff, t_star fixed per cell at 0.1 dex fails -- a 26%
+  step costs hundreds at MDM's precision, so no cell sat near the truth (Claude's design error, agreed in Q7, caught by the
+  gate); ranking parallax candidates by chi2 spent every slot on one basin; a "t* < t_eff/3 is point-like" merge swallowed
+  the point-source basin on O-05-BLG169 -- the finite-source regime is the right split. VBM's ESPLMag reads its table out of
+  bounds for rho > 100 (prints "Source too large!"): now rho <= RHO_MAX in the grid.
+- **Layer 1 gate**: 14/14 within 1 of the truth's refit (incl. O-05-BLG169's own single lens: 553.90 vs 553.90, 619.83 vs
+  620.02); O-03-BLG235 2287.13 (old 2289.21); O-05-BLG169 783.52 vs the old 781.86 -- two separate minima of its tE-piE_N
+  valley (tE 96 / |piE| 4.0 -> 783.5; tE 119 / 3.6 -> 781.3, `slurm/output/s35_valley.log`); polishing can't cross,
+  parallax_search lands in either. Why: the peak fixes t0, t_eff, t*, fs*tE but not tE; tE lives in the weak, blended
+  wings, where piE's component perpendicular to Earth's acceleration (here piE_N, near the ecliptic) acts symmetrically
+  like tE. Accepted as a known limit (user); fixing it means multi-start parallax cells in search.py.
+- **Layer 2 gate, first pass** (old starts): 5 of 6 old misses now pass (3, 7, 11, 13, 16; 11 was 90 short, now 2.5
+  better than the truth's refit); both nulls fine (Delta BIC -32, -33; were false positives at +69, +72); **seed 4 missed
+  by 34** -- source 2's spike biases the single-lens fit to t* 0.001-0.012 vs the truth's 0.081, too far for stage A ->
+  T_STAR1 source-1 starts added (Q20). Stage A: 4.5-11k starts in ~3 min on 24 CPUs; runs ~5-6 min. O-03-BLG235's run
+  first failed the equal-sources self-check: its FSPL has rho 0.103 > RHO_MAX (outside the 1L2S bounds) -- now skipped.
+- Login-node Python stalled ~2 min twice on the shared disk (edits went through).
+- graphify refreshed (new single-lens layer).
+- **Running at save**: 6066587 (seeds 3, 4, 7, 11, 13, 16 with T_STAR1 starts); 6065690 (real O-05-BLG169) and 6065953 (real
+  O-03-BLG235) -- both started before T_STAR1, so rerun them before reading a real verdict.
+
+### Next session (confirmed)
+
+1. Read 6066587: seed 4 must land within 1 of its truth's refit, seeds 3/7/11/13/16 must still pass with the
+   T_STAR1 starts. If seed 4 still misses, diagnose that before anything else.
+2. Rerun the real O-05-BLG169 and O-03-BLG235 1L2S searches with the T_STAR1 starts (6065690/6065953 used the
+   old ones -- don't read them in detail) and only then read a verdict; rescore session 34's 408.17 best
+   under the new K, to check the new search does at least as well.
+3. Then layer 3: categorised injections through the full pipeline incl. MCMC; the real event's verdict counts
+   only if its category recovers >= 90%. The 2L2S rebuild and search.py's fit_fspl swap wait for that design.
+4. One-liner alongside 2's replots: a centre dot per source in `plot_source_plane()` so source 2 is visible.

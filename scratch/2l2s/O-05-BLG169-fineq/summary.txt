@@ -1,0 +1,32 @@
+# O-05-BLG169-fineq: 2L2S (static sources) vs the simpler models
+
+log_s = -0.09024869029
+log_q = -4.458370156
+alpha = -5.299260308
+t0 = 3491.874936
+t_eff = -0.05856027006
+tE = 42.23809528
+t_star = 0.04114905783
+piE_N = 1.605824902
+piE_E = 0.004208896193
+t0_2 = 3491.940998
+t_eff_2 = 0.03356948333
+t_star_2 = 0.001617494361
+log_qF_I = -1.806570074
+log_qF_R = -2.116327814
+log_qF_clear = -1.75144446
+ld_I = 0.5334031887
+ld_R = 0.6220844715
+ld_clear = 0.5998260057
+
+## K at FSPL (headline)
+FSPL: k 9, chi2 575.00, BIC 683.26 | OGLE 339.0/341 MDM 135.0/137 Auckland 72.0/74 FTN 29.0/31 | MDM night 1 runs z -9.79, lag-1 +0.91
+1L2S: k 15, chi2 408.17, BIC 554.64 | OGLE 301.7/341 MDM 22.6/137 Auckland 70.0/74 FTN 13.8/31 | MDM night 1 runs z -2.54, lag-1 +0.29
+2L1S: k 12, chi2 411.05, BIC 538.42 | OGLE 301.6/341 MDM 25.0/137 Auckland 70.2/74 FTN 14.3/31 | MDM night 1 runs z -2.04, lag-1 +0.40
+2L2S: k 18, chi2 403.51, BIC 569.08 | OGLE 301.0/341 MDM 18.3/137 Auckland 70.6/74 FTN 13.6/31 | MDM night 1 runs z +0.15, lag-1 +0.03
+
+## K at 2L1S (the simpler models not re-refined: favours the 2L2S)
+FSPL: k 9, chi2 1243.97, BIC 1352.23 | OGLE 381.0/341 MDM 730.3/137 Auckland 73.9/74 FTN 58.8/31 | MDM night 1 runs z -9.79, lag-1 +0.91
+1L2S: k 15, chi2 561.17, BIC 707.64 | OGLE 339.1/341 MDM 122.1/137 Auckland 71.9/74 FTN 28.1/31 | MDM night 1 runs z -2.54, lag-1 +0.29
+2L1S: k 12, chi2 575.00, BIC 702.36 | OGLE 339.0/341 MDM 135.0/137 Auckland 72.0/74 FTN 29.0/31 | MDM night 1 runs z -2.04, lag-1 +0.40
+2L2S: k 18, chi2 536.78, BIC 702.35 | OGLE 338.5/341 MDM 98.5/137 Auckland 72.5/74 FTN 27.4/31 | MDM night 1 runs z +0.15, lag-1 +0.02

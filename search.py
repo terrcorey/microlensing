@@ -793,6 +793,19 @@ def fmt_params(names, p, err=None, sig=3):
     return out
 
 
+def square_inset(ax, size=2.2):
+    """A size-inch square inset in the corner of ax covering the fewest plotted points (data + model curves);
+    padding (borderpad, ~ the inset's title) included; ax's size before tight_layout, close enough."""
+    pad = 1.5 * plt.rcParams["font.size"] / 72
+    bb = ax.get_position()
+    w, h = (size + 2 * pad) / (bb.width * ax.figure.get_figwidth()), (size + 2 * pad) / (bb.height * ax.figure.get_figheight())
+    xy = ax.transAxes.inverted().transform(ax.transData.transform(np.concatenate([l.get_xydata() for l in ax.lines])))
+    corners = {"upper left": (0, 1 - h), "upper right": (1 - w, 1 - h), "lower left": (0, 0), "lower right": (1 - w, 0)}
+    loc = min(corners, key=lambda c: np.sum((xy[:, 0] >= corners[c][0]) & (xy[:, 0] <= corners[c][0] + w)
+                                            & (xy[:, 1] >= corners[c][1]) & (xy[:, 1] <= corners[c][1] + h)))
+    return inset_axes(ax, width=size, height=size, loc=loc, borderpad=1.5)
+
+
 def plot_caustic_inset(ax, event: Event, best: Binary, t0_par: float, tc: float):  # model fields only
     """Square inset (physical inches + adjustable="datalim": a fraction-based or adjustable="box" inset
     isn't square, CLAUDE.md session 11): the caustics, the fitted trajectory (parallax-curved) with a
@@ -809,16 +822,7 @@ def plot_caustic_inset(ax, event: Event, best: Binary, t0_par: float, tc: float)
     near = min(caustics, key=lambda c: np.abs(c - zc).min()) if caustics else np.array([zc])
     centre = near.mean()
     half = max(0.75 * max(np.ptp(near.real), np.ptp(near.imag)), 1.2 * abs(zc - centre), 5 * best.rho)
-    # the corner of ax covering the fewest plotted points (data + model curves), in axes fractions, padding
-    # (borderpad, ~ the inset's title) included; ax's size before tight_layout, close enough
-    pad = 1.5 * plt.rcParams["font.size"] / 72
-    bb = ax.get_position()
-    w, h = (2.2 + 2 * pad) / (bb.width * ax.figure.get_figwidth()), (2.2 + 2 * pad) / (bb.height * ax.figure.get_figheight())
-    xy = ax.transAxes.inverted().transform(ax.transData.transform(np.concatenate([l.get_xydata() for l in ax.lines])))
-    corners = {"upper left": (0, 1 - h), "upper right": (1 - w, 1 - h), "lower left": (0, 0), "lower right": (1 - w, 0)}
-    loc = min(corners, key=lambda c: np.sum((xy[:, 0] >= corners[c][0]) & (xy[:, 0] <= corners[c][0] + w)
-                                            & (xy[:, 1] >= corners[c][1]) & (xy[:, 1] <= corners[c][1] + h)))
-    ins = inset_axes(ax, width=2.2, height=2.2, loc=loc, borderpad=1.5)
+    ins = square_inset(ax)
     for c in caustics:
         ins.plot(c.real, c.imag, "r-", lw=0.8)
     ins.plot(z.real, z.imag, "k-", lw=0.6)

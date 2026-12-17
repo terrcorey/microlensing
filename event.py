@@ -111,7 +111,7 @@ def flux_residuals(event: Event, A: list[np.ndarray]) -> np.ndarray:
         if not np.all(np.isfinite(A_i)):
             return np.full(sum(i.time.size for i in event.instruments), np.inf)
         coeffs, Xw, Fw = profile_flux(inst, A_i)
-        if coeffs[0] <= 0:  # negative source flux: unphysical trial
+        if np.any(coeffs[:len(np.atleast_2d(A_i))] <= 0):  # a negative source flux: unphysical trial
             return np.full(sum(i.time.size for i in event.instruments), np.inf)
         residuals.append(Fw - Xw @ coeffs)
     return np.concatenate(residuals)
@@ -119,8 +119,10 @@ def flux_residuals(event: Event, A: list[np.ndarray]) -> np.ndarray:
 
 def profile_flux(inst: Instrument, A_i: np.ndarray):
     """Weighted least-squares (fs, fb) ("mag": flux = fs*A + fb) or (fs,) ("dia": flux =
-    fs*(A - 1)) at this magnification, plus the weighted design matrix and data."""
-    X = np.column_stack([A_i, np.ones_like(A_i)]) if inst.kind == "mag" else (A_i - 1.0)[:, None]
+    fs*(A - 1)) at this magnification, plus the weighted design matrix and data. A_i may also be
+    one row per source (session 35, 1L2S): each source its own fs, one fb -> (fs1, fs2, ..., fb)."""
+    A = np.atleast_2d(A_i)
+    X = np.column_stack([*A, np.ones(A.shape[1])]) if inst.kind == "mag" else (A - 1.0).T
     Xw, Fw = X / inst.flux_err[:, None], inst.flux / inst.flux_err  # rows / sigma -> weighted LSQ
     return np.linalg.lstsq(Xw, Fw)[0], Xw, Fw
 

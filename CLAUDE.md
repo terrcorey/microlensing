@@ -120,10 +120,14 @@ srun --partition=debug --mem=8G --time=00:45:00 .venv/bin/python scratch/inject.
                                         # --refine: score refined_<method>.npz -> tally_<grid>_<method>.npz, fit_lc_<method>.png
 srun --partition=debug --mem=8G --time=00:15:00 .venv/bin/python scratch/inject.py montage scratch/injections/<short>
                                         # session 28: one outcome-framed image per grid -> <short>/montage_<grid>.png
-(cd slurm && sbatch 1l2s.sbatch --config input/<short>.toml)   # session 34: 1L2S vs FSPL + the saved 2L1S -> scratch/1l2s/<short>/
+(cd slurm && sbatch single_lens.sbatch --config input/<short>.toml)   # session 35: blind single-lens search -> scratch/single_lens/<short>/map.png
+(cd slurm && sbatch --array=0-13 single_lens.sbatch --config input/<short>.toml --inject)   # its gate: PASS = within 1 of the truth's refit
+(cd slurm && sbatch 1l2s.sbatch --config input/<short>.toml)   # 1L2S vs FSPL + the saved 2L1S -> scratch/1l2s/<short>/ (~20-40 min)
 (cd slurm && sbatch --array=0-7 1l2s.sbatch --config input/<short>.toml --inject)   # synthetic 1L2S, seed = array index
                                         # (--null --inject: no second source); last line of each log: PASS / MISSED
-(cd slurm && sbatch 2l2s.sbatch --config input/<short>.toml)   # planet + second source -> scratch/2l2s/<short>/; after 1l2s (its best.npz)
+                                        # --no-overlap: disks apart on the sky -> <short>/no_overlap/; --replot: fit_lc.png from best.npz
+(cd slurm && sbatch 2l2s.sbatch --config input/<short>.toml)   # PARKED (session 35): planet + second source -> scratch/2l2s/<short>/
+                                        # --replot: fit_lc.png only (debug srun)
 (cd slurm && sbatch sensitivity.sbatch ../input/<short>.toml)   # Delta chi2 sensitivity map -> scratch/sensitivity/
 .venv/bin/python scratch/sensitivity.py scratch/sensitivity/<short>.npz   # re-plot only (+ tally outcomes), login-safe
 ```
@@ -166,7 +170,8 @@ old PSPL pipeline (which stays as is until O-05-BLG086 also runs as a config):
   flux_err) plus `dsN`/`dsE` parallax offsets (zero until
   `with_t0_par()`). `flux_residuals(event, A)` takes one magnification array
   per instrument and profiles fs/fb with one weighted `lstsq` (kind only picks
-  the design matrix); `error_scale()`/`rescale()` derive/apply per-instrument
+  the design matrix; since session 35 an instrument's A may be one row per source, each its own fs, one fb --
+  the 1L2S grid; every source flux must be > 0); `error_scale()`/`rescale()` derive/apply per-instrument
   k. Nothing loads at import time; spawned Pool workers get the Event via
   `initializer`. `load_instrument()` drops non-finite / zero-error rows, sorts
   by time and raises on implausible times (a wrong `time_fmt`). `event_span()` (session 32): the unpadded
@@ -303,7 +308,7 @@ old PSPL pipeline (which stays as is until O-05-BLG086 also runs as a config):
   side, session 32, to judge the models around the anomaly too; `anomaly=(lo, hi)` overrides it exactly,
   no cushion or shading) with a
   square caustic inset (caustics, parallax-curved trajectory + arrow, source
-  disk at size rho, lenses if in view); a text strip below with the best
+  disk at size rho, lenses if in view; `square_inset(ax)` picks the emptiest corner, shared with fit_1l2s's source plane); a text strip below with the best
   2L1S (+/-, "MCMC NOT CONVERGED" flag), FSPL, chi2 of both, best 6 modes.
   Cross-instrument alignment differs by ~0.04 mag between the two models'
   fits (free fs ratios), see CHANGELOG session 22 "Future developments".
@@ -383,15 +388,33 @@ vs an FSPL + parallax refit (`inject.dchi2()`), median over alpha with contours 
 cells below SKIP = 10 (un-refit upper bounds) one floor colour; one panel per tally_<grid>.npz with every injection
 marked by outcome (session 28); `slurm/sensitivity.sbatch` (~12 min on 24 CPUs for O-03-BLG235, est. 1.5-3 h for
 O-05-BLG169); a `.npz` argument re-plots only; x axis log10 s with s-valued ticks, session 30),
-`fit_1l2s.py` (session 34: one lens, two *static* sources, no planet, as the alternative to the 2L1S. Magnification
-(A1 + qF A2) / (1 + qF), so event.py's fs/fb profiling applies; shared tE, piE, LD; own t0, t_eff, t_star per source (days);
-one log10 qF per *band*, qF <= 1. Fit vector = MCMC coordinates, flat priors. Blind: search.py's FSPL + K, then source 2
-scanned over every observed epoch x 14 widths x qF, best 2 per width x 4 u0-sign combinations refined by `refine()` = 1000-step
-emcee burn + `polish()`, 20000-step MCMC on modes within 10. Scores FSPL / 1L2S / 2L1S at K at FSPL (headline) and K at 2L1S;
-|Delta BIC| <= 10 = degenerate, physical plausibility reported apart. `--inject SEED [--null]`: synthetic event, PASS =
-reaches the truth's chi2; noise-free Delta chi2 50-1000. `best.npz` = every model's vector), `fit_2l2s.py` (session 34:
-fit_1l2s's vector + (log s, log q, alpha), both sources through one lens; *not* blind -- started from the saved 2L1S modes +
-a source-2 scan and from the best 1L2S + a planet scan; ~1 s per chi2), `rotate_ecliptic.py` (session 31, run once: rotated every results/*/refined*.npz, fspl.npz and chain equatorial ->
+`single_lens.py` (session 35, library + CLI: the blind single-lens search under the 1L2S/2L2S work, replacing
+search.fit_fspl() + parallax_search() there -- search.py itself still uses fit_fspl, whose rho = 1e-4 starts miss large
+sources; swapping it is a pending decision (it moves K, invalidating every grid.npz). `fit(event)` -> (plain, fspl, event at
+t0_par, grid): starts on a (t_eff 1e-3..30 d) x (t_star 1e-3..1 d) grid at 0.2 dex, all four of (t0, t_eff, tE, t_star)
+Nelder-Mead'd from each, no parallax, rho <= RHO_MAX (VBM's ESPL table reads past its end above rho 100: "Source too
+large!"); distinct results within DCHI2 = 10 polished; the best per finite-source regime (u0 < rho, < 10 rho, point-like)
+each through the unchanged search.parallax_search(); the best polished. grid["plains"] = those regime starts. Gate
+(`--inject`, 14 = CASES u0/rho x t* + O-05-BLG169's own single lens twice) passed 14/14; known limit: O-05-BLG169's
+tE-piE_N valley has two minima (783.5 at tE 96, 781.3 at tE 119) and parallax_search lands in either -- accepted),
+`fit_1l2s.py` (session 34, search rebuilt in session 35: one lens, two *static* sources, no planet, as the alternative to the
+2L1S. Magnification (A1 + qF A2) / (1 + qF); shared tE, piE, LD; own t0, t_eff, t_star per source (days); one log10 qF per
+*band*, qF <= 1. Fit vector = MCMC coordinates, flat priors. Blind: `single_lens.fit()` -> FSPL, K, source-1 starts; a grid
+of STARTS (`grid_starts`: source 1 from the best 2 regime starts, its t_star also at T_STAR1 = 0.01-0.3 d; source 2 at every
+observed epoch within 2 tE, half its bump width apart, x T_EFF2 {0, 0.003-3 d} x T_STAR2 0.003-3 d at 0.5 dex); stage A
+= 500-eval Nelder-Mead from each with all seven cell coordinates free (`grid_chi2`: no parallax, config LD, both sources'
+fluxes profiled per instrument, so no qF); stage B = the distinct (`grid_distinct`, incl. swapped sources) within 30 of
+the best polished (<= N_POLISH 48); the best N_REFINE 10 -> `to_theta()` (brighter = source 1, per-band qF from the
+profiled fluxes) x 4 u0 signs x piE from 0 and from the FSPL's -> `refine()` = 1000-step emcee burn + `polish()`;
+20000-step MCMC on modes within 10. grid.npz + grid_map.png per run (injections: <short>/inject/seedNN/). Scores FSPL /
+1L2S / 2L1S at K at FSPL (headline) and K at 2L1S; |Delta BIC| <= 10 = degenerate, physical plausibility reported apart.
+`--inject SEED [--null]`: synthetic event, PASS = within 1 of the truth's own refit (session 35); noise-free Delta chi2
+50-1000. `best.npz` = every model's vector; `plot()` takes any models dict + `main` + an `inset` (default
+`plot_source_plane()`: both disks at true size, tracks, lens; with lens= the caustics too); pre-35 outputs in
+<short>/pre35/), `fit_2l2s.py` (session 34, PARKED in session 35 until the 1L2S grid is validated -- its source-2 scan
+has the same flaw: source 1 frozen, point-source templates: fit_1l2s's vector + (log s, log q, alpha), both sources
+through one lens; *not* blind -- started from the saved 2L1S modes + a source-2 scan and from the best 1L2S + a planet
+scan; ~1 s per chi2; `plot_fit()` / `--replot` -> fit_lc.png with the caustic in the source-plane inset), `rotate_ecliptic.py` (session 31, run once: rotated every results/*/refined*.npz, fspl.npz and chain equatorial ->
 ecliptic -- exact, piE and ds rotate together -- and moved the old MCMC/diagnose outputs into pi_E/; stamps
 frame="ecliptic"; archived subdirs and scratch/injections stay equatorial), `notch_check.py` (session 30: sensitivity cells at log s 0, +-0.001..0.05 x log q -4.5/-4 on O-05-BLG169 -- the
 map's s = 1 dip is smooth, ~resonant-window wide; log in scratch/sensitivity/notch_s30.log), `scratchpad.ipynb` (interactive exploration:
@@ -399,7 +422,7 @@ caustic explorer, finite-source sample-point plots, session 27's 2L1S explorer -
 2L1S + parallax + LD + fs/fb parameter, data overlay from a config, peak zoom, residuals, chi2; `ipywidgets` is
 in .venv but not requirements.txt -- not a pipeline step).
 SLURM job scripts live in `slurm/` (session 16), not `scratch/`: one
-`.sbatch` per job (`1l2s`, `2l2s` (submitted by hand, session 34), `pspl_086`, `pspl_235`, `2l1s_fit`, `cassan`,
+`.sbatch` per job (`single_lens` (session 35), `1l2s`, `2l2s` (submitted by hand, session 34), `pspl_086`, `pspl_235`, `2l1s_fit`, `cassan`,
 `cross_checks` and `compare` (both also `afterok` on `cassan`, whose chain
 they read), and
 `2l1s_mcmc [chi2|huber]` -- one file for all three likelihoods), and
@@ -920,10 +943,10 @@ measuring on already-rescaled errors gives k~1.
   cross_check_mulensmodel_fs.py, derive_binary_quintic.py, fit_2l1s_moa19008.py, cassan_caustic.py,
   compare_pspl_2l1s.py, check_search.py, ld_test.py, probe_fs_grid.py, mdm_systematics.py, keck_mu_check.py,
   drop_one_with_all.py, stall_probe.py, vbbl_point_probe.py, vbm_check.py, inject.py, sensitivity.py, notch_check.py,
-  rotate_ecliptic.py, fit_1l2s.py, fit_2l2s.py,
+  rotate_ecliptic.py, single_lens.py, fit_1l2s.py, fit_2l2s.py,
   scratchpad.ipynb;
   2L1S outputs under `scratch/2l1s/<method>/`, injections under `scratch/injections/`, maps under `scratch/sensitivity/`,
-  binary-source fits under `scratch/1l2s/<short>/` and `scratch/2l2s/<short>/`). If a script
+  binary-source fits under `scratch/1l2s/<short>/` and `scratch/2l2s/<short>/`, single-lens maps under `scratch/single_lens/<short>/`). If a script
   isn't part of the documented pipeline, both it and its plots go in
   scratch/, never in results/ -- when a script graduates into
   the pipeline, move both its code and its output path out at the same
